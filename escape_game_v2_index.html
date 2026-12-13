@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>脱出ゲーム</title>
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  body {
+    margin: 0; background: #111; color: #fff;
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 100vh;
+  }
+  #login-screen {
+    position: fixed; inset: 0; background: #1a1a1a; z-index: 1000;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 15px;
+  }
+  #login-screen input { padding: 10px; font-size: 18px; text-align: center; border-radius: 5px; border: none; }
+  #login-screen button { padding: 10px 25px; font-size: 18px; cursor: pointer; background: #e67e22; color: #fff; border: none; border-radius: 5px; }
+  #game-container {
+    width: 100%; max-width: 800px; display: none; flex-direction: column; gap: 10px; padding: 10px;
+  }
+  #header-info { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: #aaa; }
+  #viewport {
+    position: relative; width: 100%; aspect-ratio: 16 / 9;
+    background: #2c3e50; border: 2px solid #555; overflow: hidden;
+  }
+  #room-bg { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #room-placeholder { display: none; }
+
+  .hotspot { position: absolute; cursor: pointer; }
+  .debug-mode .hotspot { border: 2px dashed #00ff00; background: rgba(0, 255, 0, 0.2); }
+  .debug-mode .hotspot::after { content: attr(data-label); background: #000; color: #0f0; font-size: 11px; padding: 2px; }
+  .nav-btn {
+    position: absolute; background: rgba(0,0,0,0.6); color: #fff; border: 1px solid #fff;
+    padding: 10px 15px; cursor: pointer; font-size: 16px; border-radius: 5px; z-index: 10;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.3); }
+  #nav-left { left: 10px; top: 50%; transform: translateY(-50%); }
+  #nav-right { right: 10px; top: 50%; transform: translateY(-50%); }
+  #nav-front { top: 10px; left: 50%; transform: translateX(-50%); }
+  #nav-back { bottom: 10px; left: 50%; transform: translateX(-50%); }
+  #message-box {
+    background: #000; border: 2px solid #fff; border-radius: 8px;
+    padding: 15px; min-height: 80px; font-size: 16px; line-height: 1.5;
+  }
+  #inventory {
+    display: flex; gap: 10px; background: #222; padding: 10px; border-radius: 8px; border: 1px solid #444;
+    min-height: 74px; align-items: center;
+  }
+  .item-slot {
+    width: 54px; height: 54px; border: 2px solid #555; border-radius: 5px;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    background: #333; font-size: 11px; text-align: center; position: relative; overflow: hidden;
+  }
+  .item-slot.selected { border-color: #f1c40f; box-shadow: 0 0 10px #f1c40f; }
+  .item-slot img { width: 100%; height: 100%; object-fit: contain; }
+  #modal {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 500;
+    display: none; flex-direction: column; align-items: center; justify-content: center; padding: 20px;
+  }
+  #modal-content {
+    background: #222; border: 2px solid #fff; padding: 20px; border-radius: 10px;
+    max-width: 90vw; width: auto; min-width: 350px; text-align: center; position: relative;
+  }
+  #modal-img { max-width: 85vw; max-height: 75vh; margin: 0 auto 15px auto; display: none; }
+
+  .close-modal { margin-top: 15px; padding: 8px 20px; cursor: pointer; background: #555; color: #fff; border: none; border-radius: 5px; }
+  .color-slots { display: flex; justify-content: center; gap: 15px; margin: 20px 0; }
+  .color-slot { width: 60px; height: 60px; border: 2px solid #fff; border-radius: 8px; background: #444; }
+  .color-palette { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .color-btn { padding: 10px 15px; border: 2px solid #fff; border-radius: 5px; cursor: pointer; font-weight: bold; color: #000; }
+  .num-inputs { display: flex; justify-content: center; gap: 10px; margin: 20px 0; }
+  .num-inputs input { width: 65px; height: 50px; font-size: 24px; text-align: center; }
+  #debug-panel { background: #300; border: 1px solid #f00; padding: 10px; font-size: 12px; display: none; }
+</style>
+</head>
+<body>
+
+<div id="login-screen">
+  <h2>合言葉を入力してください</h2>
+  <input type="text" id="password-input" placeholder="合言葉">
+  <button onclick="checkPassword()">スタート</button>
+  <p id="login-error" style="color:#e74c3c;"></p>
+</div>
+
+<div id="game-container">
+  <div id="header-info">
+    <span id="room-title">部屋1</span>
+    <label style="display:none;"><input type="checkbox" id="debug-toggle" onchange="toggleDebug()"> 位置決めモード（開発用）</label>
+  </div>
+
+  <div id="debug-panel">
+    画面上をマウスでドラッグすると、その範囲の座標（top, left, width, height）がここに出ます：<br>
+    <strong id="coord-output">ドラッグして範囲を選択してください</strong>
+  </div>
+
+  <div id="viewport">
+    <img id="room-bg" src="" alt="" onerror="this.style.display='none'">
+    <div id="room-placeholder">部屋1</div>
+    <div id="hotspots-layer"></div>
+
+    <button class="nav-btn" id="nav-left" onclick="move('left')">◀ 左へ</button>
+    <button class="nav-btn" id="nav-right" onclick="move('right')">右へ ▶</button>
+    <button class="nav-btn" id="nav-front" onclick="move('front')">▲ 奥へ</button>
+    <button class="nav-btn" id="nav-back" onclick="move('back')">▼ 後ろへ</button>
+  </div>
+
+  <div id="message-box">……ここはどこだ？移動しよう。</div>
+
+  <div>
+    <div style="font-size:12px; color:#aaa; margin-bottom:4px;">所持アイテム（クリックで選択・再クリックで解除）</div>
+    <div id="inventory"></div>
+  </div>
+</div>
+
+<div id="modal">
+  <div id="modal-content">
+    <h3 id="modal-title"></h3>
+    <img id="modal-img" src="" alt="">
+    <div id="modal-body"></div>
+    <button class="close-modal" onclick="closeModal()">閉じる</button>
+  </div>
+</div>
+<!-- 動画再生用モーダル -->
+<div id="video-modal" style="position:fixed; inset:0; background:#000; z-index:2000; display:none; flex-direction:column; align-items:center; justify-content:center;">
+  <video id="event-video" playsinline style="max-width:95vw; max-height:80vh; border:2px solid #fff;"></video>
+  <button id="video-skip-btn" onclick="closeVideo()" style="margin-top:15px; padding:10px 25px; background:#444; color:#fff; border:1px solid #fff; border-radius:5px; cursor:pointer;">スキップ / 閉じる</button>
+</div>
+
+<script>
+const ITEMS = {
+  starburst: { name: "スターバーストストリーム", icon: "images/item_sword.png" },
+  hammer:    { name: "ハンマー", icon: "images/item_hammer.png" },
+  key:       { name: "鍵", icon: "images/item_key.png" },
+  ball1:     { name: "ボール１", icon: "images/item_ball1.png" },
+  ball2:     { name: "ボール２", icon: "images/item_ball2.png" }
+};
+
+const SOUNDS = {
+  click: "sounds/click.mp3",
+  get:   "sounds/get.mp3",
+  slash: "sounds/slash.mp3",
+  break: "sounds/break.mp3",
+  door:  "sounds/door.mp3"
+};
+
+// ==========================================
+// 全16部屋＋最後の部屋 マップ完全対応版
+// 方位ルール：図の左＝前(front)、図の右＝後ろ(back)、図の上＝右(right)、図の下＝左(left)
+// ==========================================
+const ROOMS = {
+  room1: {
+    name: "始まりの場所（1）",
+    bg: "images/room1.jpg",
+    nav: { right: "room3" }, // 図の下方向（左）の点線を通って部屋3へ
+    hotspots: [      {
+        label: "壁の絵",
+        top: 40, left: 0, width: 27, height: 16,
+        action: () => say("松竹梅…？なんでここに。")
+      },]
+  },
+  room2: {
+    name: "始まりの場所（2）",
+    bg: "images/room2.jpg",
+    nav: { back: "room3" }, // 図の左方向（前）へ行くと部屋3へ
+    hotspots: [      {
+        label: "壁の絵",
+        top: 2, left: 4, width: 27, height: 16,
+        action: () => say("松竹梅…？なんでここに。")
+      },
+      {
+        label: "数字の装置（ハンマー入手）",
+        top: 36, left: 28, width: 39, height: 35,
+        action: () => openNumPuzzle("room2_puzzle", [14, 48, 65], "3つの数字を入力しろ", () => {
+          getItem("hammer", "装置が開いた！中から「ハンマー」を手に入れた！");
+        })
+      }
+    ]
+  },
+  room3: {
+    name: "部屋3",
+    bg: "images/room3.jpg",
+    nav: {
+      back: "room2",        // 右方向（後ろ）へ戻ると部屋2へ
+      front: "room_last",   // 左方向（前）の黄色い丸が最後の部屋への扉
+      left: "room4"         // 下方向（左）へ進むと廊下4へ
+    },
+    hotspots: []
+  },
+  room_last: {
+    name: "room",
+    bg: "images/room_last.jpg",
+    nav: { back: "room3" },
+    hotspots: [
+      {
+        label: "脱出の扉",
+        top: 5, left: 41, width: 30, height: 60,
+        action: () => {
+          if (selectedItem === "key") {
+            playSound("door");
+            checkEnding();
+          } else {
+            say("頑丈な扉だ。鍵がかかっている。");
+          }
+        }
+      }
+    ]
+  },
+  room4: {
+    name: "廊下4",
+    bg: "images/room4.jpg",
+    nav: {
+      right: "room3",       // 上方向（右）へ戻ると部屋3
+      front: "room5"        // 左方向（前）へ進むと部屋5
+    },
+    hotspots: [
+      {
+        label: "壁のポスター",
+        top: 0, left: 7, width: 22, height: 55,
+        action: () => {
+          say("壁にポスターが貼ってある。謎解きのヒントになりそうだ。");
+          openZoom("壁のポスター", "images/poster_zoom.jpg");
+        }
+      }
+    ]
+  },
+  room5: {
+    name: "部屋5",
+    bg: "images/room5.jpg",
+    nav: {
+      back: "room4",        // 右方向（後ろ）へ戻ると廊下4
+      right: "room6"        // 上方向（右）へ進むと部屋6
+    },
+    hotspots: [      {
+        label: "壁の絵",
+        top: 0, left: 0, width: 100, height: 100,
+        action: () => say("どこだここ…")
+      },]
+  },
+  room6: {
+    name: "部屋6",
+    bg: "images/room6.jpg",
+    nav: {
+      left: "room5",        // 下方向（左）へ戻ると部屋5
+      front: "room7"        // 左方向（前）へ進むと部屋7
+    },
+    hotspots: []
+  },
+  room7: {
+    name: "部屋7",
+    bg: "images/room7.jpg",
+    nav: {
+      back: "room6",        // 右方向（後ろ）へ戻ると部屋6
+      left: "room8", 
+      front: "room10"       // 左方向（前）へ進むと廊下10（途中に部屋8への分岐あり）
+    },
+    hotspots: []
+  },
+  room8: {
+    name: "部屋8",
+    getBg: () => flags.got_ball1 ? "images/room8_after.jpg" : "images/room8.jpg",
+    nav: {
+      back: "room7",      // 上方向（右）へ戻ると廊下10
+      front: "room9"         // 下方向（左）へ進むと部屋9
+    },
+    hotspots: [
+      {
+        label: "ボール１",
+        top: 13, left: 3, width: 10, height: 15,
+        hideIfFlag: "got_ball1",
+        action: () => {
+          flags.got_ball1 = true;
+          getItem("ball1", "「ボール１」を見つけた！");
+        }
+      }
+    ]
+  },
+  room9: {
+    name: "部屋9",
+    getBg: () => flags.got_ball2 ? "images/room9_after.jpg" : "images/room9.jpg",
+    nav: {
+      back: "room8"        // 上方向（右）へ戻ると部屋8
+    },
+    hotspots: [
+      {
+        label: "ボール２",
+        top: 92, left: 14, width: 8, height: 10,
+        hideIfFlag: "got_ball2",
+        action: () => {
+          flags.got_ball2 = true;
+          getItem("ball2", "「ボール２」を見つけた！");
+        }
+      }
+    ]
+  },
+  room10: {
+    name: "廊下10",
+    bg: "images/room10.jpg",
+    nav: {
+      back: "room7",        // 右方向（後ろ）へ戻ると部屋7
+       // 下方向（左）へ曲がると部屋8
+      front: "room11"       // 左方向（前）へ進むと部屋11
+    },
+    hotspots: []
+  },
+  room11: {
+    name: "部屋11",
+    bg: "images/room11.jpg",
+    nav: {
+      back: "room10",       // 右方向（後ろ）へ戻ると廊下10
+      front: "room12",      // 左方向（前）へ進むと部屋12
+      right: "room13"       // 上方向（右）へ進むと部屋13（13・14・15エリア）
+    },
+    hotspots: []
+  },
+  room12: {
+    name: "部屋12",
+    getBg: () => flags.enemy_defeated ? "images/room12_after.jpg" : "images/room12_enemy.jpg",
+    nav: {
+      back: "room11"        // 右方向（後ろ）へ戻ると部屋11
+    },
+    hotspots: [
+      {
+        label: "敵 / 壁のヒント",
+        top: 25, left: 35, width: 30, height: 50,
+        action: () => {
+          if (flags.enemy_defeated) {
+            say("壁に文字が刻まれている……これが謎のヒントか！");
+            openZoom("壁のヒント", "images/room12_hint.jpg", "敵がいた場所の後ろにヒントが書かれている！");
+          } else if (selectedItem === "starburst") {
+            playSound("slash");
+            playVideo("videos/starburst.mp4", () => {
+              flags.enemy_defeated = true;
+              say("スターバーストストリームを放った！敵を倒し、後ろの壁のヒントが読めるようになった！");
+              renderRoom();
+            });
+          } else {
+            say("恐ろしい敵が立ちはだかっている！素手では無理だ、武器が必要だ。");
+          }
+        }
+      }
+    ]
+  },
+  room13: {
+    name: "部屋13",
+    bg: "images/room13.jpg",
+    nav: {
+      left: "room15",       // 下方向（左）へ戻ると部屋11
+      back: "room11",       // 右方向（後ろ）へ移動すると部屋14
+      right: "room14"       // 左方向（前）へ移動すると部屋15
+    },
+    hotspots: []
+  },
+  room14: {
+    name: "部屋14",
+    bg: "images/room14.jpg",
+    nav: {
+      back: "room13"       // 左方向（前）へ戻ると部屋13
+    },
+    hotspots: [
+      {
+        label: "壁の絵",
+        top: 4, left: 30, width: 26, height: 40,
+        action: () => say("川の流れの絵？")
+      },
+      {
+        label: "壁の絵",
+        top: 4, left: 1, width: 30, height: 16,
+        action: () => say("ヒント…☆バースト☆ーム？なにかの言葉か？？")
+      },
+      {
+        label: "壁の絵",
+        top: 14, left: 60, width: 50, height: 60,
+        action: () => say("色覚クイズ？？なんてかいてあるんだ…？")
+      },
+      {
+        label: "色の仕掛け",
+        top: 43, left: 7, width: 28, height: 28,
+        action: () => {
+          if (flags.got_starburst) {
+            say("仕掛けはすでに解かれている。");
+          } else {
+            openColorPuzzle();
+          }
+        }
+      }
+    ]
+  },
+  room15: {
+    name: "部屋15",
+    getBg: () => flags.room16_opened ? "images/room15_open.jpg" : "images/room15_closed.jpg",
+    nav: {
+      back: "room13"        // 右方向（後ろ）へ戻ると部屋13
+    },
+    hotspots: [
+      {
+        label: "部屋16への入り口（下側の赤丸）",
+        top: 30, left: 5, width: 20, height: 42,
+        action: () => {
+          if (flags.room16_opened) {
+            currentRoom = "room16";
+            renderRoom();
+          } else if (selectedItem === "hammer") {
+            playSound("break");
+            flags.room16_opened = true;
+            say("ハンマーで障害物を破壊した！部屋16に入れるようになった！");
+            renderRoom();
+          } else {
+            say("でかいポスターだ。奥になにかある…？");
+          }
+        }
+      },
+      {
+        label: "暗証番号装置（上側の赤丸・鍵入手）",
+        top: 37, left: 81, width: 23, height: 25,
+        action: () => openNumPuzzle("room15_puzzle", [24, 19, 29, 13], "4つの暗証番号を入力しろ", () => {
+          getItem("key", "ロックが解除された！「鍵」を手に入れた！");
+        })
+      }
+    ]
+  },
+  room16: {
+    name: "部屋16",
+    bg: "images/room16.jpg",
+    nav: {
+      back: "room15"        // 右方向（後ろ）へ戻ると部屋15
+    },
+    hotspots: [
+      {
+        label: "壁のポスター",
+        top: 29, left: 33, width: 34, height: 34,
+        action: () => {
+          say("壁にポスターが貼ってある。謎解きのヒントになりそうだ。");
+          openZoom("壁の絵", "images/なぞなぞ化学.png");
+        }
+      }
+]
+  }
+};
+
+let currentRoom = "room1";
+let inventory = [];
+let selectedItem = null;
+let flags = {};
+
+function checkPassword() {
+  const val = document.getElementById("password-input").value.trim();
+  if (val === "誕生日おめでとう") {
+    document.getElementById("login-screen").style.display = "none";
+    document.getElementById("game-container").style.display = "flex";
+    renderRoom();
+  } else {
+    document.getElementById("login-error").textContent = "合言葉が違います。";
+  }
+}
+
+function playSound(key) {
+  if (!SOUNDS[key]) return;
+  const audio = new Audio(SOUNDS[key]);
+  audio.play().catch(() => {});
+}
+
+function say(text) {
+  document.getElementById("message-box").textContent = text;
+}
+
+function move(dir) {
+  const room = ROOMS[currentRoom];
+  if (room.nav && room.nav[dir]) {
+    playSound("click");
+    currentRoom = room.nav[dir];
+    if (currentRoom === "room3" && !flags.left_room1) {
+      flags.left_room1 = true;
+      say("部屋3に出た。");
+    } else {
+      say(ROOMS[currentRoom].name + "に移動した。");
+    }
+    renderRoom();
+  }
+}
+
+function renderRoom() {
+  const room = ROOMS[currentRoom];
+  document.getElementById("room-title").textContent = room.name;
+  document.getElementById("room-placeholder").textContent = room.name;
+
+  const bgImg = document.getElementById("room-bg");
+  const bgSrc = room.getBg ? room.getBg() : room.bg;
+  bgImg.style.display = "block";
+  bgImg.src = bgSrc;
+
+  ["left", "right", "front", "back"].forEach(dir => {
+    const btn = document.getElementById("nav-" + dir);
+    btn.style.display = (room.nav && room.nav[dir]) ? "block" : "none";
+  });
+
+  const layer = document.getElementById("hotspots-layer");
+  layer.innerHTML = "";
+  (room.hotspots || []).forEach(hs => {
+    if (hs.hideIfFlag && flags[hs.hideIfFlag]) return;
+    const div = document.createElement("div");
+    div.className = "hotspot";
+    div.dataset.label = hs.label;
+    div.style.top = hs.top + "%";
+    div.style.left = hs.left + "%";
+    div.style.width = hs.width + "%";
+    div.style.height = hs.height + "%";
+    div.onclick = (e) => {
+      if (document.getElementById("debug-toggle").checked) return;
+      e.stopPropagation();
+      hs.action();
+    };
+    layer.appendChild(div);
+  });
+}
+
+function getItem(itemId, message) {
+  if (!inventory.includes(itemId)) {
+    inventory.push(itemId);
+    playSound("get");
+    renderInventory();
+  }
+  say(message);
+  renderRoom();
+}
+
+function renderInventory() {
+  const invEl = document.getElementById("inventory");
+  invEl.innerHTML = "";
+  inventory.forEach(id => {
+    const item = ITEMS[id];
+    const slot = document.createElement("div");
+    slot.className = "item-slot" + (selectedItem === id ? " selected" : "");
+    slot.title = item.name;
+    slot.innerHTML = `<img src="${item.icon}" alt="${item.name}" onerror="this.style.display='none'; this.parentNode.textContent='${item.name}'">`;
+    slot.onclick = () => {
+      playSound("click");
+      selectedItem = (selectedItem === id) ? null : id;
+      say(selectedItem ? `「${item.name}」を選択した。` : "アイテムの選択を解除した。");
+      renderInventory();
+    };
+    invEl.appendChild(slot);
+  });
+}
+
+function openZoom(title, imgSrc, fallbackText) {
+  document.getElementById("modal-title").textContent = title;
+  const img = document.getElementById("modal-img");
+  img.style.display = "block";
+  img.src = imgSrc;
+  img.onerror = () => { img.style.display = "none"; };
+  document.getElementById("modal-body").innerHTML = `<p>${fallbackText || ""}</p>`;
+  document.getElementById("modal").style.display = "flex";
+}
+
+function closeModal() {
+  document.getElementById("modal").style.display = "none";
+}
+// 動画再生処理（再生終了時に onComplete を実行）
+function playVideo(src, onComplete) {
+  const vModal = document.getElementById("video-modal");
+  const video = document.getElementById("event-video");
+  video.src = src;
+  vModal.style.display = "flex";
+
+  // 再生が終わったときの処理
+  video.onended = () => {
+    closeVideo();
+    if (onComplete) onComplete();
+  };
+
+  // スキップボタンを押したときの処理
+  document.getElementById("video-skip-btn").onclick = () => {
+    closeVideo();
+    if (onComplete) onComplete();
+  };
+
+  // 動画ファイルがない場合や再生エラー時はスキップして次へ進む
+  video.onerror = () => {
+    closeVideo();
+    if (onComplete) onComplete();
+  };
+
+  video.play().catch(() => {
+    // 自動再生がブロックされた場合はコントロールを表示して手動再生させる
+    video.controls = true;
+  });
+}
+
+function closeVideo() {
+  const vModal = document.getElementById("video-modal");
+  const video = document.getElementById("event-video");
+  video.onerror = null;
+  video.onended = null;
+  video.pause();
+  video.removeAttribute("src");
+  vModal.style.display = "none";
+}
+
+
+let colorChoice = [];
+const COLOR_OPTIONS = [
+  { name: "若葉色", code: "#b8d200" },
+  { name: "朱",     code: "#eb6101" },
+  { name: "ライトブルー", code: "#89c3eb" },
+  { name: "イエロー", code: "#ffd900" },
+  { name: "琥珀",   code: "#bf783a" },
+  { name: "藤色",   code: "#bbbcde" }
+];
+
+function openColorPuzzle() {
+  colorChoice = [];
+  document.getElementById("modal-title").textContent = "4つの枠に色を埋めろ";
+  const img = document.getElementById("modal-img");
+  img.style.display = "block";
+  img.src = "images/room14_puzzle.jpg";
+  img.onerror = () => { img.style.display = "none"; };
+
+  updateColorPuzzleUI();
+  document.getElementById("modal").style.display = "flex";
+}
+
+function updateColorPuzzleUI() {
+  let slotsHtml = `<div class="color-slots">`;
+  for (let i = 0; i < 4; i++) {
+    const c = colorChoice[i];
+    slotsHtml += `<div class="color-slot" style="background:${c ? c.code : '#444'}"></div>`;
+  }
+  slotsHtml += `</div><div class="color-palette">`;
+  COLOR_OPTIONS.forEach(c => {
+    slotsHtml += `<button class="color-btn" style="background:${c.code}" onclick="selectColor('${c.name}', '${c.code}')">${c.name}</button>`;
+  });
+  slotsHtml += `</div>`;
+  document.getElementById("modal-body").innerHTML = slotsHtml;
+}
+
+function selectColor(name, code) {
+  playSound("click");
+  colorChoice.push({ name, code });
+  updateColorPuzzleUI();
+
+  if (colorChoice.length === 4) {
+    setTimeout(() => {
+      const isCorrect = colorChoice.every(c => c.name === "琥珀");
+      if (isCorrect) {
+        flags.got_starburst = true;
+        closeModal();
+        getItem("starburst", "仕掛けが解けた！「スターバーストストリーム」を手に入れた！");
+      } else {
+        say("違うようだ……色が元に戻ってしまった。");
+        colorChoice = [];
+        updateColorPuzzleUI();
+      }
+    }, 300);
+  }
+}
+
+function openNumPuzzle(flagKey, answers, title, onSuccess) {
+  if (flags[flagKey]) {
+    say("この装置はすでに解除されている。");
+    return;
+  }
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-img").style.display = "none";
+
+  let html = `<div class="num-inputs">`;
+  answers.forEach((_, i) => {
+    html += `<input type="number" id="num-in-${i}" placeholder="00">`;
+  });
+  html += `</div><button class="color-btn" style="background:#e67e22; color:#fff;" id="num-submit">決定</button>`;
+
+  document.getElementById("modal-body").innerHTML = html;
+  document.getElementById("modal").style.display = "flex";
+
+  document.getElementById("num-submit").onclick = () => {
+    const userVals = answers.map((_, i) => Number(document.getElementById(`num-in-${i}`).value));
+    const ok = answers.every((ans, i) => ans === userVals[i]);
+    if (ok) {
+      flags[flagKey] = true;
+      closeModal();
+      onSuccess();
+    } else {
+      playSound("click");
+      say("暗証番号が違うようだ……。");
+    }
+  };
+}
+
+function checkEnding() {
+  const hasBall1 = inventory.includes("ball1");
+  const hasBall2 = inventory.includes("ball2");
+  closeModal();
+
+  if (hasBall1 && hasBall2) {
+    // ボール2個所持（TRUE END動画を再生してからクリア画像を表示）
+    playVideo("videos/end_true.mp4", () => {
+      openZoom("TRUE END - 完全脱出！", "images/end_true.jpg", "2つのボールを揃えて脱出に成功した！おめでとう！");
+      say("【TRUE END】すべての謎とボールを解き明かし、完璧な脱出を果たした！");
+    });
+  } else {
+    // ボール2個未満（NORMAL END動画を再生してからクリア画像を表示）
+    playVideo("videos/end_normal.mp4", () => {
+      openZoom("NORMAL BADEND - この世からの離脱", "images/end_normal.jpg", "何者かに襲われ死亡した……。");
+      say("【NORMAL BADEND】離脱成功　～なにか球状のモノが飛んできたような…～");
+    });
+  }
+}
+
+
+let dragStart = null;
+function toggleDebug() {
+  const isDebug = document.getElementById("debug-toggle").checked;
+  document.getElementById("viewport").classList.toggle("debug-mode", isDebug);
+  document.getElementById("debug-panel").style.display = isDebug ? "block" : "none";
+}
+
+const vp = document.getElementById("viewport");
+vp.addEventListener("mousedown", (e) => {
+  if (!document.getElementById("debug-toggle").checked) return;
+  const rect = vp.getBoundingClientRect();
+  dragStart = {
+    x: ((e.clientX - rect.left) / rect.width) * 100,
+    y: ((e.clientY - rect.top) / rect.height) * 100
+  };
+});
+
+vp.addEventListener("mouseup", (e) => {
+  if (!dragStart) return;
+  const rect = vp.getBoundingClientRect();
+  const endX = ((e.clientX - rect.left) / rect.width) * 100;
+  const endY = ((e.clientY - rect.top) / rect.height) * 100;
+
+  const left = Math.round(Math.min(dragStart.x, endX));
+  const top = Math.round(Math.min(dragStart.y, endY));
+  const width = Math.round(Math.abs(endX - dragStart.x));
+  const height = Math.round(Math.abs(endY - dragStart.y));
+
+  document.getElementById("coord-output").textContent = `top: ${top}, left: ${left}, width: ${width}, height: ${height}`;
+  dragStart = null;
+});
+</script>
+</body>
+</html>
