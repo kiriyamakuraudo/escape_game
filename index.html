@@ -246,7 +246,15 @@ const ROOMS = {
       left: "room5",        // 下方向（左）へ戻ると部屋5
       front: "room7"        // 左方向（前）へ進むと部屋7
     },
-    hotspots: []
+    hotspots: [      
+     {
+        label: "壁のポスター",
+        top: 0, left: 0, width: 42, height: 35,
+        action: () => {
+          say("壁にポスターが貼ってある。英語の勉強になるな…");
+          openZoom("壁のポスター", "images/color.jpg");
+        }
+      }]
   },
   room7: {
     name: "部屋7",
@@ -368,7 +376,7 @@ const ROOMS = {
       {
         label: "壁の絵",
         top: 4, left: 1, width: 30, height: 16,
-        action: () => say("ヒント…☆バースト☆ーム？なにかの言葉か？？そういえば、琥珀って英語でアンバーだったっけ。それが入るのかな")
+        action: () => say("ヒント…☆バースト☆ーム？なにかの言葉か？？")
       },
       {
         label: "壁の絵",
